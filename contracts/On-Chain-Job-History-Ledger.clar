@@ -142,6 +142,7 @@
     (update-user-stats worker salary rating)
     (update-employer-stats employer rating)
     (update-platform-stats platform)
+    (unwrap-panic (check-and-award-badges worker job-id))
     (var-set next-job-id (+ job-id u1))
     (ok job-id)
   )
@@ -337,4 +338,130 @@
     profile (get total-earnings profile)
     u0
   )
+)
+
+(define-map badge-definitions
+  { badge-id: uint }
+  {
+    name: (string-ascii 50),
+    description: (string-ascii 200),
+    requirement-type: (string-ascii 20),
+    requirement-value: uint,
+    rarity: (string-ascii 10)
+  }
+)
+
+(define-map user-badges
+  { user: principal, badge-id: uint }
+  {
+    earned-at: uint,
+    job-id-earned: uint
+  }
+)
+
+(define-map badge-stats
+  { badge-id: uint }
+  {
+    total-earned: uint,
+    first-earned-by: (optional principal),
+    first-earned-at: uint
+  }
+)
+
+(define-data-var next-badge-id uint u1)
+
+(define-public (initialize-badges)
+  (begin
+    (unwrap-panic (create-badge "First Job" "Complete your first job" "job-count" u1 "common"))
+    (unwrap-panic (create-badge "Skilled Worker" "Complete 10 jobs" "job-count" u10 "uncommon"))
+    (unwrap-panic (create-badge "Expert" "Complete 25 jobs" "job-count" u25 "rare"))
+    (unwrap-panic (create-badge "Rating Champion" "Maintain 4.5+ rating over 5 jobs" "rating" u45 "rare"))
+    (unwrap-panic (create-badge "High Earner" "Earn 100k+ total" "earnings" u100000 "epic"))
+    (ok true)
+  )
+)
+
+(define-private (create-badge (name (string-ascii 50)) (description (string-ascii 200)) 
+                            (req-type (string-ascii 20)) (req-value uint) (rarity (string-ascii 10)))
+  (let ((badge-id (var-get next-badge-id)))
+    (map-set badge-definitions
+      { badge-id: badge-id }
+      {
+        name: name,
+        description: description,
+        requirement-type: req-type,
+        requirement-value: req-value,
+        rarity: rarity
+      }
+    )
+    (var-set next-badge-id (+ badge-id u1))
+    (ok badge-id)
+  )
+)
+
+(define-private (check-and-award-badges (user principal) (job-id uint))
+  (let ((profile (unwrap-panic (map-get? user-profiles { user: user }))))
+    (unwrap-panic (check-badge-eligibility user u1 (get total-jobs profile) job-id))
+    (unwrap-panic (check-badge-eligibility user u2 (get total-jobs profile) job-id))
+    (unwrap-panic (check-badge-eligibility user u3 (get total-jobs profile) job-id))
+    (unwrap-panic (check-badge-eligibility user u4 (get average-rating profile) job-id))
+    (unwrap-panic (check-badge-eligibility user u5 (get total-earnings profile) job-id))
+    (ok true)
+  )
+)
+
+(define-private (check-badge-eligibility (user principal) (badge-id uint) (current-value uint) (job-id uint))
+  (match (map-get? badge-definitions { badge-id: badge-id })
+    badge-def
+    (if (and (>= current-value (get requirement-value badge-def))
+             (is-none (map-get? user-badges { user: user, badge-id: badge-id })))
+      (award-badge user badge-id job-id)
+      (ok false)
+    )
+    (ok false)
+  )
+)
+
+(define-private (award-badge (user principal) (badge-id uint) (job-id uint))
+  (let ((current-stats (default-to { total-earned: u0, first-earned-by: none, first-earned-at: u0 }
+                                   (map-get? badge-stats { badge-id: badge-id }))))
+    (map-set user-badges
+      { user: user, badge-id: badge-id }
+      {
+        earned-at: stacks-block-height,
+        job-id-earned: job-id
+      }
+    )
+    (map-set badge-stats
+      { badge-id: badge-id }
+      {
+        total-earned: (+ (get total-earned current-stats) u1),
+        first-earned-by: (if (is-none (get first-earned-by current-stats)) (some user) (get first-earned-by current-stats)),
+        first-earned-at: (if (is-eq (get first-earned-at current-stats) u0) stacks-block-height (get first-earned-at current-stats))
+      }
+    )
+    (ok true)
+  )
+)
+
+(define-read-only (get-user-badges (user principal))
+  (list
+    (map-get? user-badges { user: user, badge-id: u1 })
+    (map-get? user-badges { user: user, badge-id: u2 })
+    (map-get? user-badges { user: user, badge-id: u3 })
+    (map-get? user-badges { user: user, badge-id: u4 })
+    (map-get? user-badges { user: user, badge-id: u5 })
+  )
+)
+
+(define-read-only (get-badge-definition (badge-id uint))
+  (map-get? badge-definitions { badge-id: badge-id })
+)
+
+(define-read-only (get-badge-stats (badge-id uint))
+  (map-get? badge-stats { badge-id: badge-id })
+)
+
+(define-read-only (has-badge (user principal) (badge-id uint))
+  (is-some (map-get? user-badges { user: user, badge-id: badge-id }))
 )
